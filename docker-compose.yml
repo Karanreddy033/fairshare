@@ -1,5 +1,5 @@
-# Local use only: the database password is a development default and the
-# database is not published outside the Compose network.
+# For running on your own machine. The database password is a development
+# default, and the database is not reachable from outside the Compose network.
 services:
   db:
     image: postgres:17-alpine
@@ -15,10 +15,11 @@ services:
   app:
     build: .
     init: true
+    restart: unless-stopped
     environment:
       DATABASE_URL: postgres://fairshare:fairshare@db:5432/fairshare
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${PORT:-3000}:3000"
     depends_on:
       db:
         condition: service_healthy

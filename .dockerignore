@@ -1,5 +1,9 @@
-node_modules
+.git
+.github
+docs
 **/node_modules
 **/dist
-.git
-.env
+**/test
+**/.env*
+e2e/*
+!e2e/package.json

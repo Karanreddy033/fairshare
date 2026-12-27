@@ -2,16 +2,21 @@
 
 Split group expenses and settle up in the fewest payments.
 
-![A group showing balances, suggested payments and the expense form](docs/screenshot.jpg)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/group-dark.png" />
+  <img src="docs/group-light.png" alt="A group page: recent expenses on the left, your balance, suggested payments and everyone's balances on the right" />
+</picture>
 
-## Features
+## What it does
 
-- Accounts, groups and invite codes
-- Expenses split evenly between any members, with no lost cents
-- Live balances and suggested payments that you can mark as paid
-- Responsive interface with light and dark themes
+- Splits expenses evenly, by shares or by exact amounts, without losing a cent
+- Suggests the fewest payments that settle the group, and records them with undo
+- Updates everyone's screen as soon as anything changes
+- Invites people by link, and lets them leave once they are settled
+- Supports nine currencies, one per group, and exports to CSV
+- Works on phones, with a keyboard, with screen readers, and in light and dark themes
 
-**Stack:** React, TypeScript, Express, PostgreSQL, Docker, GitHub Actions
+**Built with** TypeScript, React, Express, PostgreSQL, Docker and GitHub Actions.
 
 ## Run it
 
@@ -21,22 +26,31 @@ With [Docker](https://www.docker.com/) installed:
 docker compose up --build
 ```
 
-Then open http://localhost:3000. Data is kept in a Docker volume; `docker compose down -v` erases it.
+Then open http://localhost:3000. Your data stays in a Docker volume between runs.
 
 ## How it works
 
 ```mermaid
 flowchart LR
-  Browser[React app] -->|JSON and session cookie| API[Express API]
-  API --> Settle[Settle-up algorithm]
-  API --> DB[(PostgreSQL)]
+  A[Maya's browser] -->|change| API[Express API]
+  API -->|"transaction + NOTIFY"| DB[(PostgreSQL)]
+  DB -->|LISTEN| API
+  API -->|"server-sent event"| B[Ben's browser]
+  B -->|refetch| API
 ```
+
+| Folder | Contents |
+|---|---|
+| [`shared`](shared/src) | Money parsing, split logic and API types, used by both sides |
+| [`server`](server/src) | API, settle-up algorithm, live updates and SQL migrations |
+| [`web`](web/src) | React interface |
+| [`e2e`](e2e) | Browser and accessibility tests |
 
 ### Settling in the fewest payments
 
-A set of *k* people whose balances sum to zero can settle in *k* - 1 payments. The minimum for a
-group is therefore the number of unsettled people minus the largest number of separate zero-sum
-subsets they can be divided into. Finding those subsets is NP-hard in general.
+A set of *k* people whose balances sum to zero can settle in *k* - 1 payments. The minimum for a group
+is therefore the number of unsettled people minus the largest number of separate zero-sum subsets they
+can be divided into. Finding those subsets is NP-hard in general.
 
 [`settle.ts`](server/src/settle.ts) uses dynamic programming over subsets, which takes O(2ⁿ·n) time.
 Beyond 15 unsettled people it switches to a greedy method: match the largest debtor with the largest
@@ -44,26 +58,39 @@ creditor. That needs at most *n* - 1 payments but may not be the minimum.
 
 For balances of -6, -4, -5, +3, +3 and +9, greedy needs five payments and the exact method needs four.
 
-### Design decisions
+### Keeping the money right
 
-| Decision | Reason |
+| Risk | What prevents it |
 |---|---|
-| Money is stored as integer cents | Avoids floating-point rounding errors |
-| Balances are calculated, not stored | They cannot drift from the expense history |
-| Composite foreign keys include the group | The database rejects expenses involving non-members |
-| Sessions are stored as token hashes | A leaked table cannot be used to sign in, and logout takes effect at once |
-| Outsiders get "not found" for a group | The response does not reveal which groups exist |
+| Rounding errors | Amounts are integers in the currency's smallest unit |
+| A cent lost in a split | The largest remainder method, plus a database trigger that checks every total |
+| The same person always paying the spare cent | The starting point rotates with the amount |
+| Two people marking the same debt as paid | Changes to a group run one at a time, and payments based on an old revision are refused |
+| A retry adding an expense twice | The browser gives each new expense an id that the database keeps unique |
+| Balances drifting from the history | They are calculated from the ledger and never stored |
+| Expenses involving people outside the group | Composite foreign keys make the database reject them |
 
-### Known limits
+### Security
 
-- Any member can add or delete any expense and record any payment in their group.
-- Splits are even, and all amounts are in US dollars.
-- There is no login rate limiting or password reset. Add both, and serve over HTTPS with
-  `COOKIE_SECURE=true`, before putting it on the public internet.
+- Passwords are hashed with scrypt. Unknown emails take as long to reject as wrong passwords.
+- Session tokens are stored only as hashes. Changing a password signs out every other device.
+- Cookies are `HttpOnly` and `SameSite=Lax`, and cross-site writes are refused.
+- Sign-in attempts are rate limited, and a content security policy blocks injected scripts.
+- Groups you do not belong to look exactly like groups that do not exist.
+
+### Speed
+
+Measured on one development PC, with everything in Docker and a group of 12 people and 20,000 expenses:
+
+| Request | Median |
+|---|---|
+| Group page, including balances and suggested payments | 45 ms |
+| Page of activity | 12 ms |
+| Full CSV export | 1.3 s |
 
 ## Development
 
-Needs Node.js 22 and a PostgreSQL database.
+Needs Node.js 24 and PostgreSQL.
 
 ```sh
 npm ci
@@ -72,5 +99,26 @@ npm run dev -w server   # API on port 3000
 npm run dev -w web      # interface with hot reload, in a second terminal
 ```
 
-`npm test` runs the tests against `DATABASE_URL` in a temporary schema that is removed afterwards.
-They include a comparison of the settle-up algorithm with a brute-force search on 300 random groups.
+| Command | What it checks |
+|---|---|
+| `npm run check` | Formatting and lint rules |
+| `npm run typecheck` | Types in every package |
+| `npm test` | Logic and API, on temporary databases created on the `DATABASE_URL` server |
+| `npm run e2e` | A running app at `BASE_URL`, in a real browser. Run `npx playwright install chromium` once first |
+
+## Deployment
+
+The Docker image needs only a PostgreSQL database. Migrations run at startup.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `DATABASE_URL` | required | PostgreSQL connection string |
+| `PORT` | `3000` | Port to listen on |
+| `HTTPS` | `false` | Set to `true` behind HTTPS, for secure cookies and HSTS |
+| `TRUST_PROXY` | `0` | Number of proxies in front, so rate limits see real addresses |
+
+## Known limits
+
+- There is no email sending, so no address verification or "forgot password".
+- Rate limits are counted per server process.
+- Everyone in a group can edit or delete any of its expenses.

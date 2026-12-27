@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { settle, settleGreedy, splitEvenly, type Balance, type Transfer } from "../src/settle.js";
+import type { Transfer } from "@fairshare/shared";
+import { type Balance, settle, settleGreedy } from "../src/settle.ts";
 
 const toBalances = (cents: number[]): Balance[] => cents.map((c, i) => ({ userId: i + 1, cents: c }));
 
@@ -8,10 +9,13 @@ function assertSettles(balances: Balance[], transfers: Transfer[]) {
   const left = new Map(balances.map((b) => [b.userId, b.cents]));
   for (const t of transfers) {
     assert.ok(t.cents > 0);
-    left.set(t.from, left.get(t.from)! + t.cents);
-    left.set(t.to, left.get(t.to)! - t.cents);
+    left.set(t.from, (left.get(t.from) ?? 0) + t.cents);
+    left.set(t.to, (left.get(t.to) ?? 0) - t.cents);
   }
-  assert.ok([...left.values()].every((c) => c === 0), "every balance ends at zero");
+  assert.ok(
+    [...left.values()].every((c) => c === 0),
+    "every balance ends at zero",
+  );
 }
 
 /** Independent check: try every way to pay off the first open balance. */
@@ -26,14 +30,12 @@ function bruteForce(cents: number[]): number {
 }
 
 function random(seed: number) {
-  return (max: number) => (seed = (seed * 48271) % 2147483647) % max;
+  let state = seed;
+  return (max: number) => {
+    state = (state * 48271) % 2147483647;
+    return state % max;
+  };
 }
-
-test("splitEvenly never loses a cent", () => {
-  assert.deepEqual(splitEvenly(1000, 3), [334, 333, 333]);
-  assert.deepEqual(splitEvenly(2, 3), [1, 1, 0]);
-  assert.throws(() => splitEvenly(100, 0));
-});
 
 test("settle handles empty and already settled groups", () => {
   assert.deepEqual(settle([]), []);

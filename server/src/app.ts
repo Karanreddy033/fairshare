@@ -1,211 +1,110 @@
-import { randomBytes } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
+import { SplitError } from "@fairshare/shared";
+import compression from "compression";
 import express, { type NextFunction, type Request, type Response } from "express";
+import helmet from "helmet";
 import type pg from "pg";
 import { z } from "zod";
-import { hashPassword, hashToken, newToken, verifyPassword } from "./auth.js";
-import { transaction, type Db } from "./db.js";
-import { settle, splitEvenly } from "./settle.js";
+import { HttpError } from "./errors.ts";
+import type { ChangeFeed } from "./events.ts";
+import { accountRoutes, type Limits } from "./routes/account.ts";
+import { groupRoutes } from "./routes/groups.ts";
+import { ledgerRoutes } from "./routes/ledger.ts";
+import { createSessions } from "./sessions.ts";
 
-class HttpError extends Error {
-  constructor(readonly status: number, message: string) { super(message); }
+export interface AppOptions {
+  pool: pg.Pool;
+  feed: ChangeFeed;
+  /** Set when served over HTTPS. Enables Secure cookies and HSTS. */
+  secure?: boolean;
+  /** How many proxies in front of the app may set X-Forwarded-For. */
+  trustProxy?: number;
+  limits?: Limits;
+  log?: (entry: Record<string, unknown>) => void;
 }
 
-const SESSION_DAYS = 30;
-const id = z.coerce.number().int().positive().max(2_147_483_647);
-const cents = z.number().int().positive().max(100_000_000);
-const text = (max: number) => z.string().trim().min(1).max(max);
-const Login = z.object({ email: z.string().trim().toLowerCase().pipe(z.email().max(254)), password: z.string().min(8).max(200) });
-const Register = Login.extend({ name: text(80) });
-const NewGroup = z.object({ name: text(80) });
-const Join = z.object({ inviteCode: text(40) });
-const NewExpense = z.object({
-  description: text(120),
-  amountCents: cents,
-  paidBy: id,
-  participants: z.array(id).min(1).max(100).refine((p) => new Set(p).size === p.length, "Participants must be unique"),
-});
-const NewPayment = z.object({ from: id, to: id, amountCents: cents })
-  .refine((p) => p.from !== p.to, "Payer and recipient must be different people");
-
-interface User { id: number; name: string; email: string }
-
-export function createApp(pool: pg.Pool, options: { secureCookies?: boolean } = {}) {
+export function createApp(options: AppOptions) {
+  const { pool, feed, secure = false, trustProxy = 0, limits, log = () => {} } = options;
   const app = express();
-  const cookie = { httpOnly: true, sameSite: "lax", secure: options.secureCookies ?? false, path: "/" } as const;
-  app.disable("x-powered-by");
-  app.use(express.json({ limit: "50kb" }));
+  const sessions = createSessions(pool, secure);
+  app.set("trust proxy", trustProxy);
 
-  const readToken = (req: Request) => /(?:^|;\s*)session=([^;]+)/.exec(req.headers.cookie ?? "")?.[1];
-
-  async function startSession(res: Response, userId: number) {
-    const token = newToken();
-    await pool.query("DELETE FROM sessions WHERE expires_at < now()");
-    await pool.query(
-      "INSERT INTO sessions VALUES ($1, $2, now() + make_interval(days => $3))",
-      [hashToken(token), userId, SESSION_DAYS],
-    );
-    res.cookie("session", token, { ...cookie, maxAge: SESSION_DAYS * 86_400_000 });
-  }
-
-  async function requireUser(req: Request, res: Response, next: NextFunction) {
-    const token = readToken(req);
-    const { rows } = token
-      ? await pool.query<User>(
-          "SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id WHERE token_hash = $1 AND expires_at > now()",
-          [hashToken(token)])
-      : { rows: [] };
-    if (!rows[0]) throw new HttpError(401, "Please sign in");
-    res.locals.user = rows[0];
+  app.use((req, res, next) => {
+    const started = performance.now();
+    res.locals.requestId = randomUUID();
+    res.setHeader("x-request-id", res.locals.requestId);
+    res.on("finish", () => {
+      log({
+        time: new Date().toISOString(),
+        requestId: res.locals.requestId,
+        method: req.method,
+        // The pattern rather than the address, so invite codes stay out of the logs.
+        route: req.route ? `${req.baseUrl}${req.route.path}` : "(static or unmatched)",
+        status: res.statusCode,
+        ms: Math.round(performance.now() - started),
+      });
+    });
     next();
-  }
-  const currentUser = (res: Response) => res.locals.user as User;
+  });
 
-  /** Non-members get the same 404 as a missing group, so group ids reveal nothing. */
-  async function requireMember(req: Request, res: Response, next: NextFunction) {
-    const groupId = id.parse(req.params.groupId);
-    const { rowCount } = await pool.query(
-      "SELECT 1 FROM group_members WHERE group_id = $1 AND user_id = $2", [groupId, currentUser(res).id]);
-    if (!rowCount) throw new HttpError(404, "Group not found");
-    res.locals.groupId = groupId;
+  app.use(
+    helmet({
+      contentSecurityPolicy: { directives: { upgradeInsecureRequests: secure ? [] : null } },
+      strictTransportSecurity: secure,
+    }),
+  );
+
+  // Cookies are SameSite=Lax. This also refuses writes from sibling subdomains.
+  app.use("/api", (req, res, next) => {
+    const site = req.headers["sec-fetch-site"];
+    const isWrite = !["GET", "HEAD", "OPTIONS"].includes(req.method);
+    if (isWrite && site && site !== "same-origin" && site !== "none")
+      throw new HttpError(403, "Cross-site request refused");
+    res.setHeader("cache-control", "no-store");
     next();
-  }
+  });
+  app.use("/api", express.json({ limit: "50kb" }));
 
   app.get("/api/health", async (_req, res) => {
     await pool.query("SELECT 1");
     res.json({ ok: true });
   });
-
-  app.post("/api/register", async (req, res) => {
-    const { email, name, password } = Register.parse(req.body);
-    const { rows } = await pool.query<User>(
-      "INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) ON CONFLICT (email) DO NOTHING RETURNING id, name, email",
-      [email, name, await hashPassword(password)]);
-    if (!rows[0]) throw new HttpError(409, "That email is already registered");
-    await startSession(res, rows[0].id);
-    res.status(201).json(rows[0]);
+  app.use("/api", accountRoutes(pool, sessions, limits));
+  app.get("/api/events", sessions.requireUser, (_req, res) => feed.subscribe(res.locals.user.id, res));
+  app.use("/api", groupRoutes(pool, sessions));
+  app.use("/api/groups/:groupId", ledgerRoutes(pool));
+  app.use("/api", () => {
+    throw new HttpError(404, "Not found");
   });
-
-  app.post("/api/login", async (req, res) => {
-    const { email, password } = Login.parse(req.body);
-    const { rows } = await pool.query<User & { password_hash: string }>("SELECT * FROM users WHERE email = $1", [email]);
-    const user = rows[0];
-    if (!user || !(await verifyPassword(password, user.password_hash))) throw new HttpError(401, "Wrong email or password");
-    await startSession(res, user.id);
-    res.json({ id: user.id, name: user.name, email: user.email });
-  });
-
-  app.post("/api/logout", async (req, res) => {
-    const token = readToken(req);
-    if (token) await pool.query("DELETE FROM sessions WHERE token_hash = $1", [hashToken(token)]);
-    res.clearCookie("session", cookie).status(204).end();
-  });
-
-  app.get("/api/me", requireUser, (_req, res) => { res.json(currentUser(res)); });
-
-  app.get("/api/groups", requireUser, async (_req, res) => {
-    const { rows } = await pool.query(
-      "SELECT g.id, g.name FROM groups g JOIN group_members m ON m.group_id = g.id WHERE m.user_id = $1 ORDER BY g.id DESC",
-      [currentUser(res).id]);
-    res.json(rows);
-  });
-
-  app.post("/api/groups", requireUser, async (req, res) => {
-    const { name } = NewGroup.parse(req.body);
-    const group = await transaction(pool, async (db) => {
-      const { rows } = await db.query(
-        "INSERT INTO groups (name, invite_code) VALUES ($1, $2) RETURNING id, name", [name, randomBytes(9).toString("base64url")]);
-      await db.query("INSERT INTO group_members VALUES ($1, $2)", [rows[0].id, currentUser(res).id]);
-      return rows[0];
-    });
-    res.status(201).json(group);
-  });
-
-  app.post("/api/groups/join", requireUser, async (req, res) => {
-    const { inviteCode } = Join.parse(req.body);
-    const { rows } = await pool.query("SELECT id, name FROM groups WHERE invite_code = $1", [inviteCode]);
-    if (!rows[0]) throw new HttpError(404, "Invite code not found");
-    await pool.query("INSERT INTO group_members VALUES ($1, $2) ON CONFLICT DO NOTHING", [rows[0].id, currentUser(res).id]);
-    res.json(rows[0]);
-  });
-
-  const group = express.Router({ mergeParams: true });
-  app.use("/api/groups/:groupId", requireUser, requireMember, group);
-
-  group.get("/", async (_req, res) => { res.json(await loadGroup(pool, res.locals.groupId)); });
-
-  group.post("/expenses", async (req, res) => {
-    const { description, amountCents, paidBy, participants } = NewExpense.parse(req.body);
-    const groupId: number = res.locals.groupId;
-    const people = [...participants].sort((a, b) => a - b);
-    const expenseId = await transaction(pool, async (db) => {
-      const { rows } = await db.query<{ id: number }>(
-        "INSERT INTO expenses (group_id, paid_by, description, amount_cents) VALUES ($1, $2, $3, $4) RETURNING id",
-        [groupId, paidBy, description, amountCents]);
-      await db.query(
-        "INSERT INTO expense_shares (expense_id, group_id, user_id, share_cents) SELECT $1, $2, * FROM unnest($3::int[], $4::int[])",
-        [rows[0]!.id, groupId, people, splitEvenly(amountCents, people.length)]);
-      return rows[0]!.id;
-    });
-    res.status(201).json({ id: expenseId });
-  });
-
-  group.delete("/expenses/:expenseId", async (req, res) => {
-    const { rowCount } = await pool.query(
-      "DELETE FROM expenses WHERE id = $1 AND group_id = $2", [id.parse(req.params.expenseId), res.locals.groupId]);
-    if (!rowCount) throw new HttpError(404, "Expense not found");
-    res.status(204).end();
-  });
-
-  group.post("/payments", async (req, res) => {
-    const { from, to, amountCents } = NewPayment.parse(req.body);
-    const { rows } = await pool.query(
-      "INSERT INTO payments (group_id, from_user, to_user, amount_cents) VALUES ($1, $2, $3, $4) RETURNING id",
-      [res.locals.groupId, from, to, amountCents]);
-    res.status(201).json(rows[0]);
-  });
-
-  app.use("/api", () => { throw new HttpError(404, "Not found"); });
 
   const web = fileURLToPath(new URL("../../web/dist", import.meta.url));
+  app.use(compression());
+  // Asset filenames contain a hash of their content, so browsers can keep them forever.
+  app.use("/assets", express.static(`${web}/assets`, { immutable: true, maxAge: "1y", fallthrough: false }));
   app.use(express.static(web));
-  app.get("/{*path}", (_req, res) => { res.sendFile("index.html", { root: web }); });
+  app.get("/{*path}", (_req, res) => res.sendFile("index.html", { root: web }));
 
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(error);
-    if (error instanceof z.ZodError) {
-      const issue = error.issues[0];
-      return void res.status(400).json({ error: [issue?.path.join("."), issue?.message].filter(Boolean).join(": ") });
-    }
-    if ((error as { code?: string }).code === "23503") {
-      return void res.status(400).json({ error: "Everyone involved must be a member of the group" });
-    }
-    const status = (error as { status?: number }).status ?? 500;
-    if (status >= 500) console.error(error);
-    res.status(status).json({ error: status >= 500 ? "Something went wrong" : (error as Error).message });
+    const { status, message } = describeError(error);
+    if (status >= 500) console.error(res.locals.requestId, error);
+    res.status(status).json({ error: message });
   });
 
   return app;
 }
 
-async function loadGroup(db: Db, groupId: number) {
-  // One statement gives one snapshot, so balances always match the listed activity.
-  const { rows } = await db.query(
-    `SELECT g.id, g.name, g.invite_code AS "inviteCode",
-       (SELECT json_agg(json_build_object('id', u.id, 'name', u.name, 'balanceCents',
-            (SELECT coalesce(sum(amount_cents), 0) FROM expenses WHERE group_id = g.id AND paid_by = u.id)
-          - (SELECT coalesce(sum(share_cents), 0) FROM expense_shares WHERE group_id = g.id AND user_id = u.id)
-          + (SELECT coalesce(sum(amount_cents), 0) FROM payments WHERE group_id = g.id AND from_user = u.id)
-          - (SELECT coalesce(sum(amount_cents), 0) FROM payments WHERE group_id = g.id AND to_user = u.id)
-        ) ORDER BY u.id) FROM group_members m JOIN users u ON u.id = m.user_id WHERE m.group_id = g.id) AS members,
-       (SELECT coalesce(json_agg(json_build_object('id', e.id, 'description', e.description, 'amountCents', e.amount_cents,
-            'paidBy', e.paid_by, 'createdAt', e.created_at,
-            'participants', (SELECT json_agg(user_id ORDER BY user_id) FROM expense_shares WHERE expense_id = e.id)
-        ) ORDER BY e.id DESC), '[]') FROM expenses e WHERE e.group_id = g.id) AS expenses,
-       (SELECT coalesce(json_agg(json_build_object('id', p.id, 'from', p.from_user, 'to', p.to_user,
-            'amountCents', p.amount_cents, 'createdAt', p.created_at) ORDER BY p.id DESC), '[]')
-          FROM payments p WHERE p.group_id = g.id) AS payments
-     FROM groups g WHERE g.id = $1`, [groupId]);
-  const group = rows[0] as { members: { id: number; balanceCents: number }[] };
-  return { ...group, settlement: settle(group.members.map((m) => ({ userId: m.id, cents: m.balanceCents }))) };
+function describeError(error: unknown): { status: number; message: string } {
+  if (error instanceof z.ZodError) {
+    const issue = error.issues[0];
+    return { status: 400, message: [issue?.path.join("."), issue?.message].filter(Boolean).join(": ") };
+  }
+  if (error instanceof SplitError) return { status: 400, message: error.message };
+  // Errors raised by Express and its body parser carry a status too.
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number" && status >= 400 && status < 500) {
+    return { status, message: (error as Error).message };
+  }
+  return { status: 500, message: "Something went wrong on our side. Please try again." };
 }
