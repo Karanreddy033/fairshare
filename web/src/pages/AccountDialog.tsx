@@ -1,7 +1,7 @@
 import type { User } from "@fairshare/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "wouter";
-import { endSession, request, sessionQuery } from "../api.ts";
+import { request, switchUser, updateUser } from "../api.ts";
 import { Dialog } from "../components/Dialog.tsx";
 import { useToast } from "../components/Toast.tsx";
 import { ErrorText } from "../components/ui.tsx";
@@ -13,7 +13,7 @@ export function AccountDialog({ user, onClose }: { user: User; onClose: () => vo
   const rename = useMutation({
     mutationFn: (values: object) => request<User>("PATCH", "/account", values),
     onSuccess: (updated) => {
-      client.setQueryData(sessionQuery.queryKey, updated);
+      updateUser(client, updated);
       toast({ message: "Name updated" });
       onClose();
     },
@@ -29,7 +29,7 @@ export function AccountDialog({ user, onClose }: { user: User; onClose: () => vo
     mutationFn: () => request("POST", "/logout"),
     onSuccess: () => {
       navigate("/");
-      endSession(client);
+      switchUser(client, null);
     },
   });
 

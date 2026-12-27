@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { Client, PASSWORD, signUp, startApp } from "./helpers.ts";
 
 const app = startApp();
-const limited = startApp({ limits: { passwords: 2, accounts: 1000 } });
+const limited = startApp({ limits: { passwords: 2, accounts: 1000, emails: 1000 } });
 
 test("sign up, sign in and sign out", async () => {
   const ana = await signUp(app, "Ana");
@@ -16,11 +16,16 @@ test("sign up, sign in and sign out", async () => {
   });
   await other.call(401, "POST", "/login", { email: ana.email, password: "wrong-password" });
   await other.call(401, "POST", "/login", { email: "nobody@example.com", password: PASSWORD });
-  assert.deepEqual(await other.call(200, "GET", "/session"), { user: null });
+  assert.deepEqual(await other.call(200, "GET", "/session"), { user: null, emailEnabled: false });
 
   const res = await other.raw("POST", "/login", { email: ana.email, password: PASSWORD });
   assert.match(res.headers.get("set-cookie") ?? "", /HttpOnly; SameSite=Lax/);
-  assert.deepEqual(await res.json(), { id: ana.id, name: "Ana", email: ana.email });
+  assert.deepEqual(await res.json(), {
+    id: ana.id,
+    name: "Ana",
+    email: ana.email,
+    emailVerified: false,
+  });
 
   const copied = ana.cookie;
   await ana.call(204, "POST", "/logout");

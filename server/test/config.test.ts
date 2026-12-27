@@ -12,6 +12,8 @@ test("a valid address is accepted, with defaults for the rest", () => {
     PORT: 3000,
     HTTPS: false,
     TRUST_PROXY: 0,
+    APP_URL: "http://localhost:3000",
+    email: undefined,
   });
 });
 
@@ -29,6 +31,35 @@ test("problems are explained without repeating the value", () => {
       () => readConfig({ DATABASE_URL }),
       (error: Error) => expected.test(error.message) && !String(error.stack).includes(SECRET),
       String(expected),
+    );
+  }
+});
+
+test("email needs both a key and a sender, and links use the public address", () => {
+  const base = {
+    DATABASE_URL: "postgresql://localhost/db",
+    RENDER_EXTERNAL_URL: "https://fairshare.example.com",
+  };
+  const config = readConfig({ ...base, BREVO_API_KEY: SECRET, EMAIL_FROM: "hello@example.com" });
+  assert.equal(config.APP_URL, "https://fairshare.example.com");
+  assert.deepEqual(config.email, {
+    apiKey: SECRET,
+    from: "hello@example.com",
+    apiUrl: "https://api.brevo.com",
+  });
+  assert.equal(
+    readConfig({ ...base, APP_URL: "https://split.example.com" }).APP_URL,
+    "https://split.example.com",
+  );
+  assert.equal(readConfig(base).email, undefined);
+  for (const incomplete of [
+    { BREVO_API_KEY: SECRET },
+    { EMAIL_FROM: "hello@example.com" },
+    { BREVO_API_KEY: SECRET, EMAIL_FROM: SECRET },
+  ]) {
+    assert.throws(
+      () => readConfig({ ...base, ...incomplete }),
+      (error: Error) => !String(error.stack).includes(SECRET),
     );
   }
 });

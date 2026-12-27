@@ -66,5 +66,14 @@ for (const colorScheme of ["light", "dark"] as const) {
     await page.goto("/");
     await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
     await check(page, "sign in");
+    for (const [path, title] of [
+      ["/forgot-password", "Reset your password"],
+      ["/reset-password#token", "Choose a new password"],
+      ["/confirm-email#token", "Confirm your email address"],
+    ] as const) {
+      await page.goto(path);
+      await expect(page.getByRole("heading", { name: title })).toBeVisible();
+      await check(page, title);
+    }
   });
 }

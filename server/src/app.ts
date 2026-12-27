@@ -6,6 +6,7 @@ import express, { type NextFunction, type Request, type Response } from "express
 import helmet from "helmet";
 import type pg from "pg";
 import { z } from "zod";
+import { createEmailLinks, type EmailOptions } from "./email-links.ts";
 import { HttpError } from "./errors.ts";
 import type { ChangeFeed } from "./events.ts";
 import { accountRoutes, type Limits } from "./routes/account.ts";
@@ -21,11 +22,13 @@ export interface AppOptions {
   /** How many proxies in front of the app may set X-Forwarded-For. */
   trustProxy?: number;
   limits?: Limits;
+  /** Leave out to run without email. */
+  email?: EmailOptions;
   log?: (entry: Record<string, unknown>) => void;
 }
 
 export function createApp(options: AppOptions) {
-  const { pool, feed, secure = false, trustProxy = 0, limits, log = () => {} } = options;
+  const { pool, feed, secure = false, trustProxy = 0, limits, email, log = () => {} } = options;
   const app = express();
   const sessions = createSessions(pool, secure);
   app.set("trust proxy", trustProxy);
@@ -70,7 +73,7 @@ export function createApp(options: AppOptions) {
     await pool.query("SELECT 1");
     res.json({ ok: true });
   });
-  app.use("/api", accountRoutes(pool, sessions, limits));
+  app.use("/api", accountRoutes(pool, sessions, email && createEmailLinks(pool, email), limits));
   app.get("/api/events", sessions.requireUser, (_req, res) => feed.subscribe(res.locals.user.id, res));
   app.use("/api", groupRoutes(pool, sessions));
   app.use("/api/groups/:groupId", ledgerRoutes(pool));
@@ -88,7 +91,7 @@ export function createApp(options: AppOptions) {
   app.use((error: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (res.headersSent) return next(error);
     const { status, message } = describeError(error);
-    if (status >= 500) console.error(res.locals.requestId, error);
+    if (status >= 500 && !(error instanceof HttpError)) console.error(res.locals.requestId, error);
     res.status(status).json({ error: message });
   });
 
@@ -100,6 +103,7 @@ function describeError(error: unknown): { status: number; message: string } {
     const issue = error.issues[0];
     return { status: 400, message: [issue?.path.join("."), issue?.message].filter(Boolean).join(": ") };
   }
+  if (error instanceof HttpError) return { status: error.status, message: error.message };
   if (error instanceof SplitError) return { status: 400, message: error.message };
   // Errors raised by Express and its body parser carry a status too.
   const status = (error as { status?: unknown } | null)?.status;

@@ -1,17 +1,17 @@
 import { type APIRequestContext, type Browser, expect, type Page } from "@playwright/test";
 
-const PASSWORD = "browser-test-password";
-const uniqueEmail = (name: string) =>
+export const PASSWORD = "browser-test-password";
+export const uniqueEmail = (name: string) =>
   `${name.split(" ")[0]?.toLowerCase()}-${crypto.randomUUID()}@example.com`;
 
 /** Create an account through the form, starting from the page that is open. */
-export async function register(page: Page, name: string) {
+export async function register(page: Page, name: string, email = uniqueEmail(name)) {
   const toggle = page.getByRole("button", { name: "Create an account" });
   const nameField = page.getByLabel("Name");
   await expect(toggle.or(nameField)).toBeVisible();
   if (await toggle.isVisible()) await toggle.click();
   await nameField.fill(name);
-  await page.getByLabel("Email").fill(uniqueEmail(name));
+  await page.getByLabel("Email").fill(email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Create account", exact: true }).click();
 }
@@ -63,4 +63,19 @@ export async function addExpense(
     parts: among.map(({ id }) => ({ userId: id, value: 1 })),
     requestId: crypto.randomUUID().replaceAll("-", ""),
   });
+}
+
+const MAIL_URL = process.env.MAIL_URL ?? "http://localhost:8025";
+
+/** Wait for an email with this subject, and return the link in it. */
+export async function linkFromEmail(to: string, subject: string): Promise<string> {
+  let link: string | undefined;
+  await expect(async () => {
+    const res = await fetch(`${MAIL_URL}/messages?to=${encodeURIComponent(to)}`);
+    const messages = (await res.json()) as { subject: string; textContent: string }[];
+    const text = messages.findLast((message) => message.subject === subject)?.textContent;
+    link = /https?:\/\/\S+/.exec(text ?? "")?.[0];
+    expect(link, `"${subject}" sent to ${to}`).toBeTruthy();
+  }).toPass({ timeout: 5_000 });
+  return link as string;
 }

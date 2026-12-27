@@ -1,24 +1,46 @@
 import type { User } from "@fairshare/shared";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link, Route, Switch } from "wouter";
+import { Link, Redirect, Route, Switch } from "wouter";
 import { sessionQuery, useLiveUpdates } from "./api.ts";
+import { ConfirmBanner } from "./components/ConfirmBanner.tsx";
 import { Avatar, LoadError, Loading } from "./components/ui.tsx";
 import { AccountDialog } from "./pages/AccountDialog.tsx";
+import { ConfirmEmailPage, ForgotPasswordPage, ResetPasswordPage } from "./pages/EmailPages.tsx";
 import { GroupPage } from "./pages/GroupPage.tsx";
 import { GroupsPage } from "./pages/GroupsPage.tsx";
 import { JoinPage } from "./pages/JoinPage.tsx";
 import { SignInPage } from "./pages/SignInPage.tsx";
 
 export function App() {
-  const session = useQuery(sessionQuery);
+  // Coming back to the tab checks again: the account may have changed elsewhere, such as by confirming an email.
+  const session = useQuery({ ...sessionQuery, refetchOnWindowFocus: "always" });
   if (session.isPending) return <Loading label="Loading FairShare" />;
-  if (session.isError) return <LoadError error={session.error} retry={session.refetch} />;
-  // Signing in keeps the address, so an invite link still works afterwards.
-  return session.data ? <SignedIn user={session.data} /> : <SignInPage />;
+  if (!session.data) return <LoadError error={session.error} retry={session.refetch} />;
+  const { user, emailEnabled } = session.data;
+  return (
+    <Switch>
+      {/* Links in emails work whether or not someone is signed in here. */}
+      <Route path="/reset-password">
+        <ResetPasswordPage />
+      </Route>
+      <Route path="/confirm-email">
+        <ConfirmEmailPage signedIn={user !== null} />
+      </Route>
+      <Route path="/forgot-password">{user ? <Redirect to="/" replace /> : <ForgotPasswordPage />}</Route>
+      {/* Signing in keeps the address, so an invite link still works afterwards. */}
+      <Route>
+        {user ? (
+          <SignedIn key={user.id} user={user} emailEnabled={emailEnabled} />
+        ) : (
+          <SignInPage emailEnabled={emailEnabled} />
+        )}
+      </Route>
+    </Switch>
+  );
 }
 
-function SignedIn({ user }: { user: User }) {
+function SignedIn({ user, emailEnabled }: { user: User; emailEnabled: boolean }) {
   const [showAccount, setShowAccount] = useState(false);
   useLiveUpdates();
   return (
@@ -34,6 +56,7 @@ function SignedIn({ user }: { user: User }) {
           <Avatar id={user.id} name={user.name} />
         </button>
       </header>
+      {emailEnabled && !user.emailVerified && <ConfirmBanner email={user.email} />}
       <main className="page">
         <Switch>
           <Route path="/">

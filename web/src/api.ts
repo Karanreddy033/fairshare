@@ -1,4 +1,4 @@
-import type { ActivityPage, Group, GroupSummary, User } from "@fairshare/shared";
+import type { ActivityPage, Group, GroupSummary, Session, User } from "@fairshare/shared";
 import {
   infiniteQueryOptions,
   MutationCache,
@@ -44,7 +44,7 @@ export const newRequestId = () =>
 
 export const sessionQuery = queryOptions({
   queryKey: ["session"],
-  queryFn: async () => (await request<{ user: User | null }>("GET", "/session")).user,
+  queryFn: () => request<Session>("GET", "/session"),
   staleTime: Number.POSITIVE_INFINITY,
 });
 
@@ -68,16 +68,25 @@ export const activityQuery = (id: number) =>
     getNextPageParam: (page) => page.next,
   });
 
-/** Show the sign-in page and forget everything loaded for the account that just left. */
-export function endSession(client: QueryClient) {
-  client.setQueryData(sessionQuery.queryKey, null);
+/** Update the details of the account that is signed in. */
+export function updateUser(client: QueryClient, user: User | null) {
+  client.setQueryData(sessionQuery.queryKey, (session) => session && { ...session, user });
+}
+
+/** Sign in or out here, forgetting everything loaded for the account that was open before. */
+export function switchUser(client: QueryClient, user: User | null) {
+  updateUser(client, user);
   client.removeQueries({ predicate: (query) => query.queryKey[0] !== sessionQuery.queryKey[0] });
 }
 
 export function createQueryClient(): QueryClient {
   const signOutIfExpired = (error: Error) => {
-    if (error instanceof ApiError && error.status === 401 && client.getQueryData(sessionQuery.queryKey)) {
-      endSession(client);
+    if (
+      error instanceof ApiError &&
+      error.status === 401 &&
+      client.getQueryData(sessionQuery.queryKey)?.user
+    ) {
+      switchUser(client, null);
     }
   };
   const client: QueryClient = new QueryClient({

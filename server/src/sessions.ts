@@ -2,6 +2,7 @@ import type { User } from "@fairshare/shared";
 import type { CookieOptions, NextFunction, Request, Response } from "express";
 import type pg from "pg";
 import { hashToken, newToken } from "./auth.ts";
+import type { Db } from "./db.ts";
 import { HttpError } from "./errors.ts";
 
 declare global {
@@ -14,6 +15,9 @@ declare global {
 }
 
 const SESSION_DAYS = 30;
+
+/** The columns of a User, from the users table. */
+export const USER_COLUMNS = `id, name, email, email_verified_at IS NOT NULL AS "emailVerified"`;
 
 export type Sessions = ReturnType<typeof createSessions>;
 
@@ -34,7 +38,7 @@ export function createSessions(pool: pg.Pool, secure: boolean) {
     const token = readToken(req);
     if (!token) return null;
     const { rows } = await pool.query<User>(
-      `SELECT u.id, u.name, u.email FROM sessions s JOIN users u ON u.id = s.user_id
+      `SELECT ${USER_COLUMNS} FROM sessions JOIN users ON users.id = user_id
        WHERE token_hash = $1 AND expires_at > now()`,
       [hashToken(token)],
     );
@@ -61,8 +65,8 @@ export function createSessions(pool: pg.Pool, secure: boolean) {
       res.clearCookie(cookieName, cookie);
     },
 
-    async endAll(userId: number): Promise<void> {
-      await pool.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
+    async endAll(userId: number, db: Db = pool): Promise<void> {
+      await db.query("DELETE FROM sessions WHERE user_id = $1", [userId]);
     },
 
     async requireUser(req: Request, res: Response, next: NextFunction): Promise<void> {

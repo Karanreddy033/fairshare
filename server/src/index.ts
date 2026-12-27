@@ -1,6 +1,7 @@
 import { createApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { createPool, migrate, waitForDatabase } from "./db.ts";
+import { createBrevoSender } from "./email.ts";
 import { ChangeFeed } from "./events.ts";
 
 const env = loadConfig();
@@ -16,9 +17,12 @@ const app = createApp({
   feed,
   secure: env.HTTPS,
   trustProxy: env.TRUST_PROXY,
+  ...(env.email && { email: { send: createBrevoSender(env.email), appUrl: env.APP_URL } }),
   log: (entry) => console.log(JSON.stringify(entry)),
 });
-const server = app.listen(env.PORT, () => console.log(`FairShare is running on port ${env.PORT}`));
+const server = app.listen(env.PORT, () =>
+  console.log(`FairShare is running on port ${env.PORT}, ${env.email ? "with" : "without"} email`),
+);
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, async () => {

@@ -5,6 +5,13 @@ export interface User {
   id: number;
   name: string;
   email: string;
+  emailVerified: boolean;
+}
+
+export interface Session {
+  user: User | null;
+  /** False when no email service is set up. The interface then hides everything that needs one. */
+  emailEnabled: boolean;
 }
 
 export interface GroupSummary {

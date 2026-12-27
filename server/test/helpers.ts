@@ -20,7 +20,12 @@ export function startApp(options: Partial<AppOptions> = {}) {
   const admin = createPool(adminUrl);
   const pool = createPool(url.toString());
   const feed = new ChangeFeed(url.toString());
-  const app = createApp({ pool, feed, limits: { passwords: 1000, accounts: 1000 }, ...options });
+  const app = createApp({
+    pool,
+    feed,
+    limits: { passwords: 1000, accounts: 1000, emails: 1000 },
+    ...options,
+  });
   const server = app.listen(0);
 
   before(async () => {

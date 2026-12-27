@@ -17,6 +17,11 @@ export const Register = z.object({ email, password, name: text(80) });
 export const Profile = z.object({ name: text(80) });
 export const PasswordChange = z.object({ current: z.string().max(200), next: password });
 
+const token = z.string().min(1).max(100);
+export const ForgotPassword = z.object({ email });
+export const ResetPassword = z.object({ token, password });
+export const ConfirmEmail = z.object({ token });
+
 export const NewGroup = z.object({ name: text(80), currency: z.enum(CURRENCIES) });
 export const RenameGroup = z.object({ name: text(80) });
 export const inviteCode = text(40);

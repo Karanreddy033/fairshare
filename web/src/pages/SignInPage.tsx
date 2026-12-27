@@ -1,30 +1,23 @@
 import type { User } from "@fairshare/shared";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useRoute } from "wouter";
-import { request, sessionQuery } from "../api.ts";
+import { Link, useRoute } from "wouter";
+import { request, switchUser } from "../api.ts";
+import { SignedOutLayout } from "../components/SignedOutLayout.tsx";
 import { ErrorText, useTitle } from "../components/ui.tsx";
 
-export function SignInPage() {
+export function SignInPage({ emailEnabled }: { emailEnabled: boolean }) {
   const [invited] = useRoute("/join/:code");
   const [isNew, setIsNew] = useState(invited);
   const client = useQueryClient();
   const signIn = useMutation({
     mutationFn: (values: object) => request<User>("POST", isNew ? "/register" : "/login", values),
-    onSuccess: (user) => client.setQueryData(sessionQuery.queryKey, user),
+    onSuccess: (user) => switchUser(client, user),
   });
   useTitle(isNew ? "Create account" : "Sign in");
 
   return (
-    <main className="signin">
-      <section className="pitch">
-        <p className="brand">
-          <img src="/icon.svg" alt="" width="26" height="26" />
-          FairShare
-        </p>
-        <h1>Split the costs, keep the friends.</h1>
-        <p>Add what everyone paid. FairShare works out the fewest payments that settle the whole group.</p>
-      </section>
+    <SignedOutLayout>
       <form
         className="signin-form"
         onSubmit={(event) => {
@@ -67,6 +60,7 @@ export function SignInPage() {
         <button type="submit" className="primary" disabled={signIn.isPending}>
           {isNew ? "Create account" : "Sign in"}
         </button>
+        {!isNew && emailEnabled && <Link href="/forgot-password">Forgot your password?</Link>}
         <p className="muted">
           {isNew ? "Already have an account?" : "New to FairShare?"}{" "}
           <button
@@ -81,6 +75,6 @@ export function SignInPage() {
           </button>
         </p>
       </form>
-    </main>
+    </SignedOutLayout>
   );
 }

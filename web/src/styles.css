@@ -310,6 +310,19 @@ legend {
   color: var(--text);
 }
 
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  width: min(67rem, calc(100% - 3rem));
+  margin: 0.25rem auto 0.5rem;
+  padding: 0.6rem 0.6rem 0.6rem 1.1rem;
+  border-radius: var(--radius);
+  background: var(--sunken);
+}
+
 /* Lists */
 .rows > li {
   border-top: 1px solid var(--line);
@@ -710,6 +723,13 @@ form.section {
   .topbar,
   .page {
     padding-inline: 1rem;
+  }
+  .banner {
+    width: calc(100% - 2rem);
+    padding: 0.9rem 1rem;
+  }
+  .banner .grow {
+    flex-basis: 100%;
   }
   .page {
     padding-bottom: 7rem;

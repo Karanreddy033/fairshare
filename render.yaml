@@ -17,3 +17,8 @@ services:
       # looks like the same proxy, so they would all share one sign-in limit.
       - key: TRUST_PROXY
         value: "3"
+      # Optional, for sending email with Brevo. Set both in the Render dashboard.
+      - key: BREVO_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        sync: false
