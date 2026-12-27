@@ -2,6 +2,8 @@
 
 Split group expenses and settle up in the fewest payments.
 
+**[Try it live](https://fairshare-ak7j.onrender.com)** (the first visit can take a minute while the free server wakes up)
+
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/group-dark.png" />
   <img src="docs/group-light.png" alt="A group page: recent expenses on the left, your balance, suggested payments and everyone's balances on the right" />

@@ -13,5 +13,7 @@ services:
         sync: false # asked for once in the Render dashboard, and never stored here
       - key: HTTPS
         value: "true"
+      # Cloudflare, Render's load balancer and an internal proxy. With a lower number every visitor
+      # looks like the same proxy, so they would all share one sign-in limit.
       - key: TRUST_PROXY
-        value: "1"
+        value: "3"
