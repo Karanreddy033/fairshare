@@ -1,4 +1,5 @@
 import { readdir, readFile } from "node:fs/promises";
+import { setTimeout as sleep } from "node:timers/promises";
 import pg from "pg";
 
 export type Db = pg.Pool | pg.PoolClient;
@@ -8,6 +9,22 @@ export function createPool(connectionString: string): pg.Pool {
   // An idle connection can drop when the database restarts. The pool replaces it on the next query.
   pool.on("error", (error) => console.error("Idle database connection failed:", error.message));
   return pool;
+}
+
+/** Hosted databases may be asleep or restarting when the app starts, so give them time to answer. */
+export async function waitForDatabase(pool: pg.Pool, attempts = 10, delayMs = 2_000): Promise<void> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await pool.query("SELECT 1");
+      return;
+    } catch (error) {
+      if (attempt === attempts) throw error;
+      console.log(
+        `Waiting for the database: ${(error as Error).message || (error as { code?: string }).code}`,
+      );
+      await sleep(delayMs);
+    }
+  }
 }
 
 export async function transaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {

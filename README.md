@@ -117,6 +117,19 @@ The Docker image needs only a PostgreSQL database. Migrations run at startup.
 | `HTTPS` | `false` | Set to `true` behind HTTPS, for secure cookies and HSTS |
 | `TRUST_PROXY` | `0` | Number of proxies in front, so rate limits see real addresses |
 
+### Render and Neon
+
+[`render.yaml`](render.yaml) sets up the app on [Render](https://render.com), with the database on
+[Neon](https://neon.com). Both have free plans. Every push to `main` deploys once its checks pass.
+
+1. In Neon, create a project in the AWS Singapore region. Press **Connect**, turn **Connection pooling** off,
+   and copy the connection string. Live updates need a direct connection.
+2. In Render, choose **New > Blueprint** and pick this repository.
+3. Paste the connection string as `DATABASE_URL` and apply.
+
+On Render's free plan the app sleeps after 15 minutes without visitors, and the next visit takes about a
+minute to wake it.
+
 ## Known limits
 
 - There is no email sending, so no address verification or "forgot password".
