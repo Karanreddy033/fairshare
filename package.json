@@ -1,0 +1,13 @@
+{
+  "name": "fairshare",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "workspaces": ["server", "web"],
+  "scripts": {
+    "build": "npm run build -w web && npm run build -w server",
+    "typecheck": "npm run typecheck --workspaces",
+    "test": "npm test -w server",
+    "start": "npm start -w server"
+  }
+}

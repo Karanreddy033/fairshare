@@ -1,0 +1,26 @@
+# Local use only: the database password is a development default and the
+# database is not published outside the Compose network.
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: fairshare
+      POSTGRES_PASSWORD: fairshare
+    volumes:
+      - data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U fairshare -h localhost"]
+      interval: 2s
+      retries: 30
+  app:
+    build: .
+    init: true
+    environment:
+      DATABASE_URL: postgres://fairshare:fairshare@db:5432/fairshare
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+volumes:
+  data:
