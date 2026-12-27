@@ -1,13 +1,29 @@
 {
   "name": "fairshare",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "workspaces": ["server", "web"],
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "shared",
+    "server",
+    "web",
+    "e2e"
+  ],
   "scripts": {
-    "build": "npm run build -w web && npm run build -w server",
-    "typecheck": "npm run typecheck --workspaces",
-    "test": "npm test -w server",
+    "build": "npm run build -w web",
+    "check": "biome check",
+    "format": "biome check --write",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "npm test --workspaces --if-present",
+    "e2e": "npm run e2e -w e2e",
     "start": "npm start -w server"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.12",
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2"
   }
 }

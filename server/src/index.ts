@@ -1,18 +1,34 @@
-import { createApp } from "./app.js";
-import { createPool, migrate } from "./db.js";
+import { z } from "zod";
+import { createApp } from "./app.ts";
+import { createPool, migrate } from "./db.ts";
+import { ChangeFeed } from "./events.ts";
 
-const { DATABASE_URL, PORT = "3000", COOKIE_SECURE } = process.env;
-if (!DATABASE_URL) throw new Error("DATABASE_URL is required");
+const env = z
+  .object({
+    DATABASE_URL: z.string().min(1),
+    PORT: z.coerce.number().int().default(3000),
+    HTTPS: z.stringbool().default(false),
+    TRUST_PROXY: z.coerce.number().int().nonnegative().default(0),
+  })
+  .parse(process.env);
 
-const pool = createPool(DATABASE_URL);
+const pool = createPool(env.DATABASE_URL);
 await migrate(pool);
-const server = createApp(pool, { secureCookies: COOKIE_SECURE === "true" }).listen(Number(PORT), () => {
-  console.log(`FairShare is running on port ${PORT}`);
+const feed = new ChangeFeed(env.DATABASE_URL);
+await feed.start();
+
+const app = createApp({
+  pool,
+  feed,
+  secure: env.HTTPS,
+  trustProxy: env.TRUST_PROXY,
+  log: (entry) => console.log(JSON.stringify(entry)),
 });
+const server = app.listen(env.PORT, () => console.log(`FairShare is running on port ${env.PORT}`));
 
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
-  process.once(signal, () => {
+  process.once(signal, async () => {
     server.close(() => void pool.end());
-    server.closeIdleConnections();
+    await feed.stop();
   });
 }

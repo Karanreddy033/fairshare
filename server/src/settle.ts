@@ -1,16 +1,14 @@
-export interface Balance { userId: number; cents: number }
-export interface Transfer { from: number; to: number; cents: number }
+// biome-ignore-all lint/style/noNonNullAssertion: every index below is in bounds by construction
+
+import type { Transfer } from "@fairshare/shared";
+
+export interface Balance {
+  userId: number;
+  cents: number;
+}
 
 /** The exact search is O(2^n * n), so larger groups use the greedy method alone. */
 export const EXACT_LIMIT = 15;
-
-/** Split an amount evenly; leftover cents go one each to the first people. */
-export function splitEvenly(cents: number, people: number): number[] {
-  if (people < 1) throw new Error("At least one person is required");
-  const base = Math.floor(cents / people);
-  const extra = cents % people;
-  return Array.from({ length: people }, (_, i) => base + (i < extra ? 1 : 0));
-}
 
 /** Match the largest debtor with the largest creditor. At most n - 1 transfers. */
 export function settleGreedy(balances: Balance[]): Transfer[] {
@@ -56,7 +54,10 @@ export function settle(balances: Balance[]): Transfer[] {
     for (let i = 0; i < n; i++) {
       if (!(mask & (1 << i))) continue;
       const count = best[mask ^ (1 << i)]!;
-      if (count > top) { top = count; dropped[mask] = i; }
+      if (count > top) {
+        top = count;
+        dropped[mask] = i;
+      }
     }
     best[mask] = top + (sum[mask] === 0 ? 1 : 0);
   }
