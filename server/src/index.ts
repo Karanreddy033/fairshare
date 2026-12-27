@@ -1,21 +1,9 @@
-import { z } from "zod";
 import { createApp } from "./app.ts";
+import { readConfig } from "./config.ts";
 import { createPool, migrate, waitForDatabase } from "./db.ts";
 import { ChangeFeed } from "./events.ts";
 
-const env = z
-  .object({
-    DATABASE_URL: z
-      .url({ protocol: /^postgres(ql)?$/ })
-      // Neon's pooled address accepts LISTEN but never delivers anything, so live updates would silently stop.
-      .refine((url) => !new URL(url).hostname.split(".")[0]?.endsWith("-pooler"), {
-        error: "Use the direct connection string, with connection pooling turned off",
-      }),
-    PORT: z.coerce.number().int().default(3000),
-    HTTPS: z.stringbool().default(false),
-    TRUST_PROXY: z.coerce.number().int().nonnegative().default(0),
-  })
-  .parse(process.env);
+const env = loadConfig();
 
 const pool = createPool(env.DATABASE_URL);
 await waitForDatabase(pool);
@@ -37,4 +25,13 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     server.close(() => void pool.end());
     await feed.stop();
   });
+}
+
+function loadConfig() {
+  try {
+    return readConfig(process.env);
+  } catch (error) {
+    console.error(`FairShare cannot start.\n${(error as Error).message}`);
+    process.exit(1);
+  }
 }
