@@ -22,12 +22,14 @@ export function App() {
     <Switch>
       {/* Links in emails work whether or not someone is signed in here. */}
       <Route path="/reset-password">
-        <ResetPasswordPage />
+        <ResetPasswordPage emailEnabled={emailEnabled} />
       </Route>
       <Route path="/confirm-email">
         <ConfirmEmailPage signedIn={user !== null} />
       </Route>
-      <Route path="/forgot-password">{user ? <Redirect to="/" replace /> : <ForgotPasswordPage />}</Route>
+      <Route path="/forgot-password">
+        {emailEnabled ? <ForgotPasswordPage signedIn={user !== null} /> : <Redirect to="/" replace />}
+      </Route>
       {/* Signing in keeps the address, so an invite link still works afterwards. */}
       <Route>
         {user ? (

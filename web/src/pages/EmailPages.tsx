@@ -28,10 +28,11 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-export function ForgotPasswordPage() {
+export function ForgotPasswordPage({ signedIn }: { signedIn: boolean }) {
   const forgot = useMutation({
     mutationFn: (email: string) => request("POST", "/password/forgot", { email }),
   });
+  const back = <Link href="/">{signedIn ? "Go to your groups" : "Back to sign in"}</Link>;
   if (forgot.isSuccess) {
     return (
       <Panel title="Check your email">
@@ -42,7 +43,7 @@ export function ForgotPasswordPage() {
         <p className="muted">
           Nothing after a few minutes? Check your spam folder, and that the address is right.
         </p>
-        <Link href="/">Back to sign in</Link>
+        {back}
       </Panel>
     );
   }
@@ -64,12 +65,12 @@ export function ForgotPasswordPage() {
           Send link
         </button>
       </form>
-      <Link href="/">Back to sign in</Link>
+      {back}
     </Panel>
   );
 }
 
-export function ResetPasswordPage() {
+export function ResetPasswordPage({ emailEnabled }: { emailEnabled: boolean }) {
   const token = useLinkToken();
   const client = useQueryClient();
   const toast = useToast();
@@ -111,7 +112,12 @@ export function ResetPasswordPage() {
           Change password
         </button>
       </form>
-      {reset.isError && <Link href="/forgot-password">Ask for a new link</Link>}
+      {reset.isError &&
+        (emailEnabled ? (
+          <Link href="/forgot-password">Ask for a new link</Link>
+        ) : (
+          <Link href="/">Go to FairShare</Link>
+        ))}
     </Panel>
   );
 }
