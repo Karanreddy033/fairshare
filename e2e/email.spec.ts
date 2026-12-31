@@ -31,6 +31,7 @@ test("get back in after forgetting the password", async ({ page }) => {
   await page.getByLabel("Email").fill(email);
   await page.getByRole("button", { name: "Send link" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Back to sign in" })).toBeVisible();
 
   const link = await linkFromEmail(email, "Reset your FairShare password");
   await page.goto(link);
@@ -43,6 +44,16 @@ test("get back in after forgetting the password", async ({ page }) => {
   await page.getByLabel("New password").fill("yet-another-password");
   await page.getByRole("button", { name: "Change password" }).click();
   await expect(page.getByRole("alert")).toContainText("already used");
+  await page.getByRole("link", { name: "Ask for a new link" }).click();
+  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+
+  await page.goto(await linkFromEmail(email, "Your FairShare password was changed"));
+  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send link" }).click();
+  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await page.getByRole("link", { name: "Go to your groups" }).click();
+  await expect(page.getByRole("heading", { name: "Start with a group" })).toBeVisible();
 
   await page.request.post("/api/logout");
   await page.goto("/");
@@ -53,4 +64,19 @@ test("get back in after forgetting the password", async ({ page }) => {
   await page.getByLabel("Password").fill("a-brand-new-password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.getByRole("heading", { name: "Start with a group" })).toBeVisible();
+});
+
+test("a site without email does not offer to send a reset link", async ({ page }) => {
+  await page.route("**/api/session", (route) => route.fulfill({ json: { user: null, emailEnabled: false } }));
+  await page.goto("/forgot-password");
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Forgot your password?" })).toBeHidden();
+
+  await page.goto("/reset-password#expired");
+  await page.getByLabel("New password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Change password" }).click();
+  await expect(page.getByRole("alert")).toHaveText("This link has expired or was already used.");
+  await expect(page.getByRole("link", { name: "Ask for a new link" })).toBeHidden();
+  await page.getByRole("link", { name: "Go to FairShare" }).click();
+  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 });

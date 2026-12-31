@@ -139,7 +139,7 @@ export function accountRoutes(
     const passwordHash = await hashPassword(password);
     const user = await transaction(pool, async (db) => {
       const userId = await redeem(db, token, "reset");
-      if (!userId) throw new HttpError(400, "This link has expired or was already used. Ask for a new one.");
+      if (!userId) throw new HttpError(400, "This link has expired or was already used.");
       await db.query("UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND used_at IS NULL", [
         userId,
       ]);
